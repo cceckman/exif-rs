@@ -27,9 +27,9 @@
 use std::fmt;
 
 use crate::error::Error;
+use crate::util::atou16;
 use crate::value;
 use crate::value::Value;
-use crate::util::atou16;
 
 /// A tag of a TIFF/Exif field.
 ///
@@ -117,13 +117,13 @@ impl fmt::Display for Tag {
 #[non_exhaustive]
 pub enum Context {
     /// TIFF attributes defined in the TIFF Rev. 6.0 specification.
-    Tiff,	// 0th/1st IFD (toplevel)
+    Tiff, // 0th/1st IFD (toplevel)
     /// Exif attributes.
-    Exif,	// -- Exif IFD
+    Exif, // -- Exif IFD
     /// GPS attributes.
-    Gps,	// -- GPS IFD
+    Gps, // -- GPS IFD
     /// Interoperability attributes.
-    Interop,	// -- Exif IFD -- Interoperability IFD
+    Interop, // -- Exif IFD -- Interoperability IFD
 }
 
 #[derive(Debug)]
@@ -626,6 +626,22 @@ generate_well_known_tag_constants!(
      unit![],
      "Gamma"),
 
+    (ImageTitle, 0xa436, DefaultValue::None, d_default,
+     unit![],
+     "Image title"),
+    (ImageEditor, 0xa438, DefaultValue::None, d_default,
+     unit![],
+     "Image editor"),
+    (RAWDevelopingSoftware, 0xa43a, DefaultValue::None, d_default,
+     unit![],
+     "RAW developing software"),
+    (ImageEditingSoftware, 0xa43b, DefaultValue::None, d_default,
+     unit![],
+     "Image editing software"),
+    (MetadataEditingSoftware, 0xa43c, DefaultValue::None, d_default,
+     unit![],
+     "Metadata editing software"),
+
     // GPS attributes [EXIF23 4.6.6 Table 15 and 4.6.8 Table 19].
     |Context::Gps|
 
@@ -751,8 +767,14 @@ generate_well_known_tag_constants!(
 // For Value::display_as().
 pub fn display_value_as(value: &Value, tag: Tag) -> value::Display<'_> {
     match get_tag_info(tag) {
-        Some(ti) => value::Display { fmt: ti.dispval, value: value },
-        None => value::Display { fmt: d_default, value: value },
+        Some(ti) => value::Display {
+            fmt: ti.dispval,
+            value: value,
+        },
+        None => value::Display {
+            fmt: d_default,
+            value: value,
+        },
     }
 }
 
@@ -827,7 +849,7 @@ fn d_datetime(w: &mut dyn fmt::Write, value: &Value) -> fmt::Result {
         match crate::tiff::DateTime::from_ascii(dt) {
             Ok(dt) => return write!(w, "{}", dt),
             Err(Error::BlankValue(_)) => return w.write_str("unknown"),
-            _ => {},
+            _ => {}
         }
     }
     d_default(w, value)
@@ -1006,18 +1028,29 @@ fn d_flash(w: &mut dyn fmt::Write, value: &Value) -> fmt::Result {
         ", return light detected",
     ];
     const AUTO: &[&str] = &[
-        ", auto mode 0 (unknown)", ", forced", ", suppressed", ", auto"];
+        ", auto mode 0 (unknown)",
+        ", forced",
+        ", suppressed",
+        ", auto",
+    ];
     const FUNCTION: &[&str] = &["", ", no function present"];
     const RED_EYE: &[&str] = &["", ", red-eye reduction"];
 
     if let Some(v) = value.get_uint(0) {
-        write!(w, "{}{}{}{}{}{}",
-               FIRED[v as usize & 1],
-               RETURN[v as usize >> 1 & 3],
-               AUTO[v as usize >> 3 & 3],
-               FUNCTION[v as usize >> 5 & 1],
-               RED_EYE[v as usize >> 6 & 1],
-               if v >> 7 != 0 { ", unknown MSB bits" } else { "" })
+        write!(
+            w,
+            "{}{}{}{}{}{}",
+            FIRED[v as usize & 1],
+            RETURN[v as usize >> 1 & 3],
+            AUTO[v as usize >> 3 & 3],
+            FUNCTION[v as usize >> 5 & 1],
+            RED_EYE[v as usize >> 6 & 1],
+            if v >> 7 != 0 {
+                ", unknown MSB bits"
+            } else {
+                ""
+            }
+        )
     } else {
         d_default(w, value)
     }
@@ -1030,8 +1063,7 @@ fn d_subjarea(w: &mut dyn fmt::Write, value: &Value) -> fmt::Result {
         if let Some(y) = value.get_uint(1) {
             if let Some(d) = value.get_uint(2) {
                 if let Some(h) = value.get_uint(3) {
-                    return write!(w, "rectangle (x={}, y={}, w={}, h={})",
-                                  x, y, d, h);
+                    return write!(w, "rectangle (x={}, y={}, w={}, h={})", x, y, d, h);
                 }
                 return write!(w, "circle (x={}, y={}, d={})", x, y, d);
             }
@@ -1048,18 +1080,20 @@ fn d_subjarea(w: &mut dyn fmt::Write, value: &Value) -> fmt::Result {
 // Acceleration (Exif 0x9404), CameraElevationAngle (Exif 0x9405)
 fn d_optdecimal(w: &mut dyn fmt::Write, value: &Value) -> fmt::Result {
     match *value {
-        Value::Rational(ref v) if v.len() > 0 =>
+        Value::Rational(ref v) if v.len() > 0 => {
             if v[0].denom != 0xffffffff {
                 write!(w, "{}", v[0].to_f64())
             } else {
                 w.write_str("unknown")
-            },
-        Value::SRational(ref v) if v.len() > 0 =>
+            }
+        }
+        Value::SRational(ref v) if v.len() > 0 => {
             if v[0].denom != -1 {
                 write!(w, "{}", v[0].to_f64())
             } else {
                 w.write_str("unknown")
-            },
+            }
+        }
         _ => d_decimal(w, value),
     }
 }
@@ -1232,9 +1266,14 @@ fn d_lensspec(w: &mut dyn fmt::Write, value: &Value) -> fmt::Result {
     match value.rational().and_then(|x| x.get(..4)) {
         // There are several notations: "F1.4" in Japan, "f/1.4"
         // in the U.S., and so on.
-        Some(s) => write!(w, "{}-{} mm, f/{}-{}",
-                          s[0].to_f64(), s[1].to_f64(),
-                          s[2].to_f64(), s[3].to_f64()),
+        Some(s) => write!(
+            w,
+            "{}-{} mm, f/{}-{}",
+            s[0].to_f64(),
+            s[1].to_f64(),
+            s[2].to_f64(),
+            s[3].to_f64()
+        ),
         _ => d_default(w, value),
     }
 }
@@ -1280,8 +1319,13 @@ fn d_gpslatlongref(w: &mut dyn fmt::Write, value: &Value) -> fmt::Result {
 // GPSDestLatitude (GPS 0x14), GPSDestLongitude (GPS 0x16)
 fn d_gpsdms(w: &mut dyn fmt::Write, value: &Value) -> fmt::Result {
     match value.rational().and_then(|x| x.get(..3)) {
-        Some(s) => write!(w, "{} deg {} min {} sec",
-                          s[0].to_f64(), s[1].to_f64(), s[2].to_f64()),
+        Some(s) => write!(
+            w,
+            "{} deg {} min {} sec",
+            s[0].to_f64(),
+            s[1].to_f64(),
+            s[2].to_f64()
+        ),
         _ => d_default(w, value),
     }
 }
@@ -1301,11 +1345,17 @@ fn d_gpstimestamp(w: &mut dyn fmt::Write, value: &Value) -> fmt::Result {
     match value.rational().and_then(|x| x.get(..3)) {
         Some(s) => {
             let (h, m, s) = (s[0].to_f64(), s[1].to_f64(), s[2].to_f64());
-            write!(w, "{}{}:{}{}:{}{}",
-                   if h < 10.0 { "0" } else { "" }, h,
-                   if m < 10.0 { "0" } else { "" }, m,
-                   if s < 10.0 { "0" } else { "" }, s)
-        },
+            write!(
+                w,
+                "{}{}:{}{}:{}{}",
+                if h < 10.0 { "0" } else { "" },
+                h,
+                if m < 10.0 { "0" } else { "" },
+                m,
+                if s < 10.0 { "0" } else { "" },
+                s
+            )
+        }
         _ => d_default(w, value),
     }
 }
@@ -1370,8 +1420,7 @@ fn d_gpsdatestamp(w: &mut dyn fmt::Write, value: &Value) -> fmt::Result {
             if let Ok(year) = atou16(&data[0..4]) {
                 if let Ok(month) = atou16(&data[5..7]) {
                     if let Ok(day) = atou16(&data[8..10]) {
-                        return write!(w, "{:04}-{:02}-{:02}",
-                                      year, month, day);
+                        return write!(w, "{:04}-{:02}-{:02}", year, month, day);
                     }
                 }
             }
@@ -1411,17 +1460,14 @@ fn d_ascii_in_undef(w: &mut dyn fmt::Write, value: &Value) -> fmt::Result {
 
 fn d_decimal(w: &mut dyn fmt::Write, value: &Value) -> fmt::Result {
     match *value {
-        Value::Rational(ref v) =>
-            d_sub_comma(w, v.iter().map(|x| x.to_f64())),
-        Value::SRational(ref v) =>
-            d_sub_comma(w, v.iter().map(|x| x.to_f64())),
+        Value::Rational(ref v) => d_sub_comma(w, v.iter().map(|x| x.to_f64())),
+        Value::SRational(ref v) => d_sub_comma(w, v.iter().map(|x| x.to_f64())),
         _ => d_default(w, value),
     }
 }
 
 #[inline(never)]
-fn d_reserved(w: &mut dyn fmt::Write, value: &Value, name: &str)
-              -> fmt::Result {
+fn d_reserved(w: &mut dyn fmt::Write, value: &Value, name: &str) -> fmt::Result {
     write!(w, "[reserved {} ", name)?;
     d_default(w, value)?;
     w.write_char(']')
@@ -1430,8 +1476,7 @@ fn d_reserved(w: &mut dyn fmt::Write, value: &Value, name: &str)
 fn d_default(w: &mut dyn fmt::Write, value: &Value) -> fmt::Result {
     match *value {
         Value::Byte(ref v) => d_sub_comma(w, v),
-        Value::Ascii(ref v) =>
-            d_sub_comma(w, v.iter().map(|x| AsciiDisplay(x))),
+        Value::Ascii(ref v) => d_sub_comma(w, v.iter().map(|x| AsciiDisplay(x))),
         Value::Short(ref v) => d_sub_comma(w, v),
         Value::Long(ref v) => d_sub_comma(w, v),
         Value::Rational(ref v) => d_sub_comma(w, v),
@@ -1442,14 +1487,19 @@ fn d_default(w: &mut dyn fmt::Write, value: &Value) -> fmt::Result {
         Value::SRational(ref v) => d_sub_comma(w, v),
         Value::Float(ref v) => d_sub_comma(w, v),
         Value::Double(ref v) => d_sub_comma(w, v),
-        Value::Unknown(t, c, o) =>
-            write!(w, "unknown value (type={}, count={}, offset={:#x})",
-                   t, c, o),
+        Value::Unknown(t, c, o) => write!(
+            w,
+            "unknown value (type={}, count={}, offset={:#x})",
+            t, c, o
+        ),
     }
 }
 
 fn d_sub_comma<I, T>(w: &mut dyn fmt::Write, itit: I) -> fmt::Result
-where I: IntoIterator<Item = T>, T: fmt::Display {
+where
+    I: IntoIterator<Item = T>,
+    T: fmt::Display,
+{
     let mut first = true;
     for x in itit {
         match first {
@@ -1484,7 +1534,7 @@ fn d_sub_ascii(w: &mut dyn fmt::Write, bytes: &[u8]) -> fmt::Result {
             b'\\' | b'"' => {
                 w.write_char('\\')?;
                 w.write_char(c as char)?;
-            },
+            }
             0x20..=0x7e => w.write_char(c as char)?,
             _ => write!(w, "\\x{:02x}", c)?,
         }
@@ -1494,20 +1544,20 @@ fn d_sub_ascii(w: &mut dyn fmt::Write, bytes: &[u8]) -> fmt::Result {
 
 #[cfg(test)]
 mod tests {
-    use value::Rational;
     use super::*;
+    use value::Rational;
 
     // This test checks if Tag constants can be used in patterns.
     #[test]
     fn tag_constant_in_pattern() {
         // Destructuring, which will always work.
         match Tag(Context::Tiff, 0x132) {
-            Tag(Context::Tiff, 0x132) => {},
+            Tag(Context::Tiff, 0x132) => {}
             _ => panic!("failed to match Tag"),
         }
         // Matching against a constant.  Test if this compiles.
         match Tag(Context::Tiff, 0x132) {
-            Tag::DateTime => {},
+            Tag::DateTime => {}
             _ => panic!("failed to match Tag"),
         }
     }
@@ -1524,7 +1574,7 @@ mod tests {
                 assert_eq!(v.len(), 1);
                 assert_eq!(v[0].num, 72);
                 assert_eq!(v[0].denom, 1);
-            },
+            }
             _ => panic!(),
         }
         match Tag::FileSource.default_value() {
